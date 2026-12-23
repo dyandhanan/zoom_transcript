@@ -34,9 +34,11 @@ zoom-notulensi/
 │   └── vite.config.ts
 ├── desktop/
 │   ├── app.py
+│   ├── launcher.pyw
 │   ├── recorder.py
 │   ├── requirements.txt
-│   └── run.bat
+│   ├── run.bat
+│   └── zoom_transcript.ico
 └── README.md
 ```
 
@@ -298,6 +300,8 @@ Atau langsung:
 cd C:\zoom-notulensi\desktop
 ..\backend\.venv\Scripts\python.exe app.py
 ```
+
+Shortcut desktop **`zoom_transcript`** (ikon mikrofon) otomatis menjalankan `desktop/launcher.pyw`: mengecek backend di `127.0.0.1:8000`, menyalakan backend tanpa jendela konsol jika belum berjalan, lalu membuka aplikasi dengan judul **Zoom Transcript - Notulensi Rapat**. Jika shortcut terhapus, buat ulang dengan target `backend\.venv\Scripts\pythonw.exe`, argumen `"C:\zoom-notulensi\desktop\launcher.pyw"`, working directory `desktop`, dan ikon `desktop\zoom_transcript.ico`.
 
 Cara pakai:
 

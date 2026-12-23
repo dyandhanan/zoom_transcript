@@ -25,6 +25,8 @@ DEFAULT_CHUNK_SECONDS = 25.0
 SAMPLE_RATE = 16000
 LIVE_WHISPER_MODEL = os.getenv("LIVE_WHISPER_MODEL", "tiny").strip() or "tiny"
 FINAL_WHISPER_MODEL = os.getenv("FINAL_WHISPER_MODEL", "base").strip() or "base"
+ICON_PATH = Path(__file__).with_name("zoom_transcript.ico")
+WINDOWS_APP_ID = "dyandhanan.zoom_transcript"
 LANGUAGE_CHOICES = {
     "Bahasa Indonesia (id)": "id",
     "English (en)": "en",
@@ -48,9 +50,13 @@ def _response_detail(response: requests.Response) -> str:
 class NotulensiApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Zoom Notulensi Desktop")
+        self.root.title("Zoom Transcript - Notulensi Rapat")
         self.root.geometry("960x740")
         self.root.minsize(820, 620)
+        try:
+            self.root.iconbitmap(default=str(ICON_PATH))
+        except tk.TclError:
+            pass
 
         self.backend_var = tk.StringVar(
             value=os.getenv("BACKEND_URL", DEFAULT_BACKEND_URL).rstrip("/")
@@ -132,7 +138,7 @@ class NotulensiApp:
         header.pack(fill="x")
         ttk.Label(
             header,
-            text="Zoom Notulensi Desktop",
+            text="Zoom Transcript",
             font=("Segoe UI", 16, "bold"),
         ).pack(side="left")
         self.health_label = ttk.Label(header, textvariable=self.health_var)
@@ -1067,6 +1073,15 @@ class NotulensiApp:
 
 
 def main() -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                WINDOWS_APP_ID
+            )
+        except Exception:
+            pass
     root = tk.Tk()
     NotulensiApp(root)
     root.mainloop()
