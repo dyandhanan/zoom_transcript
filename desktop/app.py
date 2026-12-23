@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import os
 import queue
+import shutil
+import tempfile
 import threading
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,9 @@ from recorder import (
 
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 DEFAULT_CHUNK_SECONDS = 25.0
+SAMPLE_RATE = 16000
+LIVE_WHISPER_MODEL = os.getenv("LIVE_WHISPER_MODEL", "tiny").strip() or "tiny"
+FINAL_WHISPER_MODEL = os.getenv("FINAL_WHISPER_MODEL", "base").strip() or "base"
 LANGUAGE_CHOICES = {
     "Bahasa Indonesia (id)": "id",
     "English (en)": "en",
@@ -73,6 +79,11 @@ class NotulensiApp:
         self.recording = False
         self.stopping = False
         self.summarizing = False
+        self.finalizing = False
+        self.final_started = False
+        self.active_chunks_dir: Path | None = None
+        self.active_language = "id"
+        self.active_backend_url = DEFAULT_BACKEND_URL
         self.run_id = 0
         self.record_error_occurred = False
         self.transcript_parts: list[str] = []
@@ -80,6 +91,7 @@ class NotulensiApp:
         self.chunks_done = 0
         self.closing = False
 
+        self._cleanup_hybrid_temp()
         self._build_ui()
         self._refresh_buttons()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -87,6 +99,23 @@ class NotulensiApp:
 
         self._check_health()
         self._refresh_devices()
+
+    def _hybrid_temp_base(self) -> Path:
+        return Path(tempfile.gettempdir()) / "zoom-notulensi-hybrid"
+
+    def _cleanup_hybrid_temp(self) -> None:
+        try:
+            shutil.rmtree(self._hybrid_temp_base(), ignore_errors=True)
+        except OSError:
+            pass
+
+    def _cleanup_chunks_dir(self, chunks_dir: Path | None) -> None:
+        if chunks_dir is None:
+            return
+        try:
+            shutil.rmtree(chunks_dir, ignore_errors=True)
+        except OSError:
+            pass
 
     # ---------- UI ----------
     def _build_ui(self) -> None:
@@ -236,8 +265,9 @@ class NotulensiApp:
         ttk.Label(
             main,
             text=(
-                "Rekam audio yang diputar Zoom Desktop lewat WASAPI loopback. "
-                "Backend harus berjalan di URL di atas."
+                "Rekam audio Zoom Desktop lewat WASAPI loopback. "
+                f"Mode hybrid: transkrip live memakai '{LIVE_WHISPER_MODEL}', "
+                f"transkrip final memakai '{FINAL_WHISPER_MODEL}'."
             ),
         ).pack(anchor="w", pady=(6, 0))
 
@@ -285,15 +315,20 @@ class NotulensiApp:
 
     def _refresh_buttons(self) -> None:
         busy = self.recording or self.stopping
+        blocked = busy or self.finalizing
         can_summarize = (
             bool(self.transcript_parts)
             and self.backend_online
             and self.opencode_available
-            and not busy
+            and not blocked
             and not self.summarizing
         )
         self.start_button.configure(
-            state=("disabled" if busy or not self.loopback_devices else "normal")
+            state=(
+                "disabled"
+                if blocked or self.summarizing or not self.loopback_devices
+                else "normal"
+            )
         )
         self.stop_button.configure(state=("normal" if self.recording else "disabled"))
         self.summarize_button.configure(
@@ -303,20 +338,24 @@ class NotulensiApp:
             state=("normal" if self.markdown and not self.summarizing else "disabled")
         )
         self.clear_button.configure(
-            state=("disabled" if self.summarizing else "normal")
+            state=(
+                "disabled"
+                if self.finalizing or self.summarizing
+                else "normal"
+            )
         )
-        settings_state = "disabled" if busy or self.summarizing else "readonly"
+        settings_state = "disabled" if blocked or self.summarizing else "readonly"
         self.device_combo.configure(state=settings_state)
         self.mic_combo.configure(state=settings_state)
         self.language_combo.configure(state=settings_state)
         self.refresh_button.configure(
-            state=("disabled" if busy or self.summarizing else "normal")
+            state=("disabled" if blocked or self.summarizing else "normal")
         )
         self.check_button.configure(
-            state=("disabled" if busy or self.summarizing else "normal")
+            state=("disabled" if blocked or self.summarizing else "normal")
         )
         self.chunk_spin.configure(
-            state=("disabled" if busy or self.summarizing else "normal")
+            state=("disabled" if blocked or self.summarizing else "normal")
         )
 
     def _set_health_ui(
@@ -465,7 +504,7 @@ class NotulensiApp:
 
     # ---------- Recording ----------
     def _start_recording(self) -> None:
-        if self.recording or self.stopping:
+        if self.recording or self.stopping or self.finalizing or self.summarizing:
             return
         if not self.opencode_available or not self.backend_online:
             self._check_health()
@@ -497,8 +536,15 @@ class NotulensiApp:
         recorder = MeetingRecorder(
             loopback_id=device.id,
             microphone_id=microphone.id if microphone else None,
+            samplerate=SAMPLE_RATE,
             chunk_seconds=self._chunk_seconds(),
         )
+
+        self._cleanup_hybrid_temp()
+        base_dir = self._hybrid_temp_base()
+        base_dir.mkdir(parents=True, exist_ok=True)
+        chunks_dir = Path(tempfile.mkdtemp(prefix="run-", dir=str(base_dir)))
+        self.active_chunks_dir = chunks_dir
 
         self.run_id += 1
         run_id = self.run_id
@@ -508,20 +554,33 @@ class NotulensiApp:
         self.chunk_queue = chunk_queue
         self.recording = True
         self.stopping = False
+        self.finalizing = False
+        self.final_started = False
         self.record_error_occurred = False
         backend_url = self._backend_url()
-        self.status_var.set("Menyiapkan perekaman audio...")
+        self.active_language = language
+        self.active_backend_url = backend_url
+        self.status_var.set(
+            f"Menyiapkan perekaman (live {LIVE_WHISPER_MODEL}, "
+            f"final {FINAL_WHISPER_MODEL})..."
+        )
         self._refresh_buttons()
 
         self.worker_thread = threading.Thread(
             target=self._transcribe_worker,
-            args=(run_id, chunk_queue, stop_event, language, backend_url),
+            args=(
+                run_id,
+                chunk_queue,
+                language,
+                backend_url,
+                chunks_dir,
+            ),
             daemon=True,
         )
         self.worker_thread.start()
         self.capture_thread = threading.Thread(
             target=self._capture_worker,
-            args=(run_id, recorder, stop_event, chunk_queue),
+            args=(run_id, recorder, stop_event, chunk_queue, chunks_dir),
             daemon=True,
         )
         self.capture_thread.start()
@@ -532,8 +591,17 @@ class NotulensiApp:
         recorder: MeetingRecorder,
         stop_event: threading.Event,
         chunk_queue: queue.Queue[tuple[int, bytes] | None],
+        chunks_dir: Path,
     ) -> None:
         def on_chunk(wav_bytes: bytes, index: int) -> None:
+            # Simpan tiap chunk WAV 16 kHz untuk transkrip final hybrid.
+            path = chunks_dir / f"seg-{index:05d}.wav"
+            try:
+                temp_path = chunks_dir / f"seg-{index:05d}.tmp"
+                temp_path.write_bytes(wav_bytes)
+                temp_path.replace(path)
+            except OSError:
+                pass
             # Chunk terakhir saat Stop tetap dikirim agar tidak ada audio terbuang.
             chunk_queue.put((index, wav_bytes))
 
@@ -555,11 +623,12 @@ class NotulensiApp:
         self,
         run_id: int,
         chunk_queue: queue.Queue[tuple[int, bytes] | None],
-        stop_event: threading.Event,
         language: str,
         backend_url: str,
+        chunks_dir: Path,
     ) -> None:
         completed = 0
+        capture_finished = False
         try:
             while True:
                 if run_id != self.run_id:
@@ -568,15 +637,29 @@ class NotulensiApp:
                     item = chunk_queue.get(timeout=0.5)
                 except queue.Empty:
                     continue
-                if item is None or run_id != self.run_id:
+                if item is None:
+                    capture_finished = True
+                    break
+                if run_id != self.run_id:
                     break
                 index, wav_bytes = item
                 self.ui_queue.put(
-                    ("status", (run_id, f"Mentranskripsi chunk #{index}..."))
+                    (
+                        "status",
+                        (
+                            run_id,
+                            f"Mentranskripsi live chunk #{index} "
+                            f"({LIVE_WHISPER_MODEL})...",
+                        ),
+                    )
                 )
                 try:
                     text = self._post_transcribe(
-                        backend_url, language, wav_bytes, index
+                        backend_url,
+                        language,
+                        wav_bytes,
+                        index,
+                        LIVE_WHISPER_MODEL,
                     )
                 except Exception as exc:
                     if run_id == self.run_id:
@@ -591,8 +674,13 @@ class NotulensiApp:
                 if text:
                     self.ui_queue.put(("transcript", (run_id, text)))
         finally:
-            if run_id == self.run_id:
-                self.ui_queue.put(("worker_finished", run_id))
+            if run_id == self.run_id and capture_finished:
+                self.ui_queue.put(
+                    (
+                        "live_finished",
+                        (run_id, str(chunks_dir), language, backend_url),
+                    )
+                )
 
     def _post_transcribe(
         self,
@@ -600,11 +688,12 @@ class NotulensiApp:
         language: str,
         wav_bytes: bytes,
         index: int,
+        model: str,
     ) -> str:
         response = requests.post(
             f"{backend_url}/transcribe",
             files={"file": (f"chunk-{index:04d}.wav", wav_bytes, "audio/wav")},
-            data={"language": language},
+            data={"language": language, "model": model},
             timeout=(5, 600),
         )
         if response.status_code >= 400:
@@ -616,23 +705,143 @@ class NotulensiApp:
     def _stop_recording(self) -> None:
         if not self.recording and not self.stopping:
             return
-        # UI langsung berhenti merekam. Chunk terakhir tetap diproses di latar
-        # belakang tanpa memblokir tombol Start/Generate.
+        # UI langsung berhenti merekam; live chunk dan transkrip final
+        # diproses di latar belakang.
         self.stop_event.set()
         self.recording = False
         self.stopping = False
-        if self.transcript_parts:
-            self.status_var.set(
-                "Rekaman dihentikan. Sisa chunk masih diproses di latar belakang..."
-            )
-        else:
-            self.status_var.set(
-                "Rekaman dihentikan. Memproses audio terakhir di latar belakang..."
-            )
+        self.finalizing = True
+        self.final_started = False
+        self.status_var.set(
+            f"Rekaman dihentikan. Menyusun transkrip final ({FINAL_WHISPER_MODEL})..."
+        )
         self._refresh_buttons()
+        run_id = self.run_id
+        # Jika driver loopback macet dan capture tidak selesai, tetap mulai
+        # transkrip final dari chunk yang sudah tersimpan.
+        self.root.after(
+            4000,
+            lambda rid=run_id: self._maybe_start_final(rid),
+        )
+
+    def _maybe_start_final(self, run_id: int) -> None:
+        if self.closing or run_id != self.run_id:
+            return
+        if not self.finalizing or self.final_started:
+            return
+        if self.record_error_occurred:
+            self.finalizing = False
+            self.final_started = False
+            self._cleanup_chunks_dir(self.active_chunks_dir)
+            self.active_chunks_dir = None
+            self._refresh_buttons()
+            return
+
+        chunks_dir = self.active_chunks_dir
+        if chunks_dir is None or not any(chunks_dir.glob("seg-*.wav")):
+            self.finalizing = False
+            self.final_started = False
+            self._cleanup_chunks_dir(chunks_dir)
+            self.active_chunks_dir = None
+            self.status_var.set(
+                "Rekaman dihentikan, tetapi tidak ada audio yang tersimpan."
+            )
+            self._refresh_buttons()
+            return
+
+        self.final_started = True
+        self.status_var.set(
+            f"Menyusun transkrip final dengan model {FINAL_WHISPER_MODEL}..."
+        )
+        self._refresh_buttons()
+        threading.Thread(
+            target=self._final_worker,
+            args=(
+                run_id,
+                chunks_dir,
+                self.active_language,
+                self.active_backend_url,
+            ),
+            daemon=True,
+        ).start()
+
+    @staticmethod
+    def _combine_chunks(chunks_dir: Path) -> Path:
+        files = sorted(chunks_dir.glob("seg-*.wav"))
+        if not files:
+            raise RuntimeError("Tidak ada file audio untuk transkrip final.")
+        output_path = chunks_dir / "final-full.wav"
+        wrote_frames = False
+        with wave.open(str(output_path), "wb") as output:
+            params_set = False
+            for path in files:
+                try:
+                    with wave.open(str(path), "rb") as source:
+                        channels = source.getnchannels()
+                        sampwidth = source.getsampwidth()
+                        framerate = source.getframerate()
+                        if not params_set:
+                            output.setnchannels(channels)
+                            output.setsampwidth(sampwidth)
+                            output.setframerate(framerate)
+                            params_set = True
+                        if (
+                            channels != output.getnchannels()
+                            or sampwidth != output.getsampwidth()
+                            or framerate != output.getframerate()
+                        ):
+                            continue
+                        while True:
+                            frames = source.readframes(16000)
+                            if not frames:
+                                break
+                            output.writeframes(frames)
+                            wrote_frames = True
+                except (wave.Error, OSError):
+                    continue
+        if not wrote_frames:
+            output_path.unlink(missing_ok=True)
+            raise RuntimeError("File audio sementara tidak dapat dibaca.")
+        return output_path
+
+    def _final_worker(
+        self,
+        run_id: int,
+        chunks_dir: Path,
+        language: str,
+        backend_url: str,
+    ) -> None:
+        try:
+            wav_path = self._combine_chunks(chunks_dir)
+            with wav_path.open("rb") as audio_file:
+                response = requests.post(
+                    f"{backend_url}/transcribe",
+                    files={
+                        "file": (
+                            "rapat-final.wav",
+                            audio_file,
+                            "audio/wav",
+                        )
+                    },
+                    data={"language": language, "model": FINAL_WHISPER_MODEL},
+                    timeout=(5, 7200),
+                )
+            if response.status_code >= 400:
+                raise RuntimeError(_response_detail(response))
+            payload = response.json()
+            text = payload.get("text", "") if isinstance(payload, dict) else ""
+            self.ui_queue.put(
+                ("final_transcript", (run_id, str(text).strip()))
+            )
+        except Exception as exc:
+            self.ui_queue.put(("final_error", (run_id, str(exc))))
+        finally:
+            self._cleanup_chunks_dir(chunks_dir)
 
     # ---------- Summarize / save / clear ----------
     def _summarize(self) -> None:
+        if self.finalizing:
+            return
         transcript = "\n".join(self.transcript_parts).strip()
         if not transcript:
             messagebox.showinfo(
@@ -690,7 +899,7 @@ class NotulensiApp:
         self._set_text(self.transcript_text, "")
 
     def _clear_all(self) -> None:
-        if self.recording or self.stopping or self.summarizing:
+        if self.recording or self.stopping or self.summarizing or self.finalizing:
             return
         if self.transcript_parts or self.markdown:
             confirm = messagebox.askyesno(
@@ -763,6 +972,11 @@ class NotulensiApp:
             self.record_error_occurred = True
             self.recording = False
             self.stopping = False
+            self.finalizing = False
+            self.final_started = False
+            self._cleanup_chunks_dir(self.active_chunks_dir)
+            self.active_chunks_dir = None
+            self.run_id += 1
             self.status_var.set(f"Gagal merekam: {error_text}")
             self._refresh_buttons()
             messagebox.showerror(
@@ -771,22 +985,55 @@ class NotulensiApp:
                 f"{error_text}\n\n"
                 "Pastikan perangkat output tersedia dan tidak dipakai eksklusif.",
             )
-        elif event == "worker_finished":
-            if payload != self.run_id:
+        elif event == "live_finished":
+            run_id, _chunks_dir, _language, _backend_url = payload
+            if run_id != self.run_id:
                 return
-            self.recording = False
-            self.stopping = False
             if self.record_error_occurred:
+                self.finalizing = False
+                self.final_started = False
+                self._cleanup_chunks_dir(self.active_chunks_dir)
+                self.active_chunks_dir = None
                 self._refresh_buttons()
                 return
-            if self.transcript_parts:
+            self._maybe_start_final(run_id)
+        elif event == "final_transcript":
+            run_id, text = payload
+            if run_id != self.run_id:
+                return
+            self.finalizing = False
+            self.final_started = False
+            self.active_chunks_dir = None
+            self.run_id += 1
+            if text:
+                self.transcript_parts = [text]
+                self._set_text(self.transcript_text, text)
                 self.status_var.set(
-                    "Semua chunk selesai diproses. Transkrip siap dibuat notulensi."
+                    "Transkrip final selesai. Siap dibuat notulensi."
+                )
+            elif self.transcript_parts:
+                self.status_var.set(
+                    "Transkrip final kosong; memakai transkrip live."
                 )
             else:
                 self.status_var.set(
                     "Rekaman selesai, tetapi tidak ada suara yang terdeteksi."
                 )
+            self._refresh_buttons()
+        elif event == "final_error":
+            run_id, error_text = payload
+            if run_id != self.run_id:
+                return
+            self.finalizing = False
+            self.final_started = False
+            self.active_chunks_dir = None
+            self.run_id += 1
+            if self.transcript_parts:
+                self.status_var.set(
+                    f"Transkrip final gagal, memakai transkrip live: {error_text}"
+                )
+            else:
+                self.status_var.set(f"Transkrip final gagal: {error_text}")
             self._refresh_buttons()
         elif event == "summary":
             self.summarizing = False
@@ -815,6 +1062,7 @@ class NotulensiApp:
                 return
         self.closing = True
         self.stop_event.set()
+        self._cleanup_hybrid_temp()
         self.root.destroy()
 
 

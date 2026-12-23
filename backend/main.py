@@ -15,7 +15,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import AliasChoices, BaseModel, Field
 
 from summarizer import SummarizerError, get_opencode_bin, summarize_transcript
-from transcriber import TranscriptionError, get_model_name, transcribe_audio
+from transcriber import (
+    TranscriptionError,
+    get_model_name,
+    transcribe_audio,
+    validate_model_name,
+)
 
 load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
 
@@ -207,6 +212,13 @@ def transcribe_endpoint(
         default=None,
         description="Kode bahasa transkripsi: 'id' atau 'en'. Kosongkan untuk memakai WHISPER_LANGUAGE.",
     ),
+    model: str | None = Form(
+        default=None,
+        description=(
+            "Opsional: model Whisper untuk request ini (mis. tiny, base, small). "
+            "Kosongkan untuk memakai WHISPER_MODEL."
+        ),
+    ),
 ) -> dict[str, Any]:
     upload_path: Path | None = None
     try:
@@ -219,10 +231,21 @@ def transcribe_endpoint(
                     detail="Bahasa tidak didukung. Gunakan 'id' atau 'en'.",
                 )
 
+        selected_model: str | None = None
+        if model is not None and model.strip():
+            try:
+                selected_model = validate_model_name(model)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
         upload_path = _save_upload(file)
 
         try:
-            result = transcribe_audio(upload_path, language=selected_language)
+            result = transcribe_audio(
+                upload_path,
+                language=selected_language,
+                model_name=selected_model,
+            )
         except TranscriptionError as exc:
             logger.error("Transkripsi gagal: %s", exc)
             raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -234,9 +257,10 @@ def transcribe_endpoint(
             ) from exc
 
         logger.info(
-            "Transkripsi selesai: %d segmen, language=%s",
+            "Transkripsi selesai: %d segmen, language=%s, model=%s",
             len(result.get("segments", [])),
             result.get("language"),
+            result.get("model"),
         )
         return result
     finally:

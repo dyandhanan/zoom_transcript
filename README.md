@@ -305,22 +305,25 @@ Cara pakai:
 2. Pilih **Audio Zoom Desktop** (output yang dipakai Zoom, biasanya default) dan **Mikrofon** (default: mikrofon bawaan) agar suara Anda ikut tercatat. Pilih **Tidak digabung** jika hanya ingin suara peserta lain.
 3. Pilih bahasa transkripsi dan panjang chunk (default 25 detik; 20–30 detik disarankan agar Whisper tidak membuang waktu pada padding 30 detik).
 4. Saat rapat Zoom Desktop dimulai, klik **● Mulai Rekam**.
-5. Transkrip muncul per chunk di tab **Transkrip**.
-6. Klik **■ Stop** untuk menghentikan rekaman dan memproses sisa chunk.
-7. Klik **Generate Notulensi**, lalu **Download .md** untuk menyimpan hasil dari tab **Notulensi Markdown**.
+5. Saat merekam, tab **Transkrip** menampilkan transkrip live cepat memakai model `tiny` (default; bisa diubah lewat env `LIVE_WHISPER_MODEL`). Setiap chunk WAV 16 kHz disimpan sementara di folder temp.
+6. Klik **■ Stop**. Rekaman langsung berhenti; aplikasi lalu menyusun **transkrip final** dari seluruh audio memakai model `base` (default; env `FINAL_WHISPER_MODEL`) dan mengganti transkrip live di tab **Transkrip**.
+7. Tunggu sampai status **“Transkrip final selesai. Siap dibuat notulensi.”**
+8. Klik **Generate Notulensi**, lalu **Download .md** untuk menyimpan hasil dari tab **Notulensi Markdown**.
 
 Catatan:
 
+- Mode hybrid: `tiny` untuk tampilan live yang responsif, `base` untuk akurasi transkrip final. Audio final tetap diproses Whisper pada 16 kHz mono.
+- File audio sementara 16 kHz mono ≈ 1,9 MB/menit atau ±115 MB/jam; otomatis dihapus setelah transkrip final selesai atau saat aplikasi ditutup. Jika driver loopback macet saat Stop, transkrip final tetap dimulai setelah 4 detik dari chunk yang sudah tersimpan.
 - Aplikasi merekam audio yang benar-benar diputar ke speaker/headphone. Jika Zoom memakai headset Bluetooth/USB, pilih perangkat output tersebut di daftar.
 - Jangan memilih perangkat output yang sama untuk speaker dan mikrofon bila menimbulkan gema.
-- Variabel `BACKEND_URL` dapat diisi di environment untuk mengganti URL default backend.
+- Variabel `BACKEND_URL`, `LIVE_WHISPER_MODEL`, dan `FINAL_WHISPER_MODEL` dapat diisi di environment.
 
 ## API Backend
 
 | Metode | Endpoint | Body | Respons |
 | --- | --- | --- | --- |
 | `GET` | `/health` | - | `{"status":"ok","whisper_model":"...","opencode_available":true,"opencode_bin":"opencode"}` |
-| `POST` | `/transcribe` | `multipart/form-data`: `file` (audio), `language` opsional `id`/`en` | `{"text":"...","segments":[{"start":0,"end":1.2,"timestamp":"00:00:00.000 --> 00:00:01.200","text":"..."}],"language":"id","language_probability":0.99,"duration":10.0}` |
+| `POST` | `/transcribe` | `multipart/form-data`: `file` (audio), `language` opsional `id`/`en`, `model` opsional (`tiny`/`base`/`small`/...) | `{"text":"...","segments":[{"start":0,"end":1.2,"timestamp":"00:00:00.000 --> 00:00:01.200","text":"..."}],"model":"base","language":"id","language_probability":0.99,"duration":10.0}` |
 | `POST` | `/summarize` | JSON: `{"transcript":"..."}` atau `{"text":"..."}` | `{"markdown":"# Notulensi Rapat ...","engine":"opencode"}` |
 
 Contoh uji manual:

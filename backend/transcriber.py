@@ -14,8 +14,27 @@ logger = logging.getLogger(__name__)
 DEFAULT_WHISPER_MODEL = "small"
 DEFAULT_WHISPER_LANGUAGE = "id"
 FFMPEG_TIMEOUT_SECONDS = 300
+SUPPORTED_WHISPER_MODELS = frozenset(
+    {
+        "tiny",
+        "tiny.en",
+        "base",
+        "base.en",
+        "small",
+        "small.en",
+        "medium",
+        "medium.en",
+        "large-v1",
+        "large-v2",
+        "large-v3",
+        "distil-small.en",
+        "distil-medium.en",
+        "distil-large-v2",
+        "distil-large-v3",
+    }
+)
 
-_model: Any | None = None
+_models: dict[str, Any] = {}
 _model_lock = threading.Lock()
 _transcribe_lock = threading.Lock()
 
@@ -29,27 +48,41 @@ def get_model_name() -> str:
     return value or DEFAULT_WHISPER_MODEL
 
 
-def _get_model() -> Any:
-    global _model
-    if _model is None:
+def validate_model_name(model_name: str | None) -> str | None:
+    if model_name is None or not model_name.strip():
+        return None
+    value = model_name.strip()
+    if value not in SUPPORTED_WHISPER_MODELS:
+        raise ValueError(
+            f"Model Whisper '{value}' tidak didukung. Gunakan salah satu: "
+            + ", ".join(sorted(SUPPORTED_WHISPER_MODELS))
+        )
+    return value
+
+
+def _get_model(model_name: str | None = None) -> Any:
+    name = (model_name or "").strip() or get_model_name()
+    model = _models.get(name)
+    if model is None:
         with _model_lock:
-            if _model is None:
-                model_name = get_model_name()
+            model = _models.get(name)
+            if model is None:
                 try:
                     from faster_whisper import WhisperModel
 
-                    logger.info("Memuat model faster-whisper '%s' (cpu/int8)", model_name)
-                    _model = WhisperModel(
-                        model_name,
+                    logger.info("Memuat model faster-whisper '%s' (cpu/int8)", name)
+                    model = WhisperModel(
+                        name,
                         device="cpu",
                         compute_type="int8",
                         cpu_threads=os.cpu_count() or 4,
                     )
                 except Exception as exc:
                     raise TranscriptionError(
-                        f"Gagal memuat model Whisper '{model_name}': {exc}"
+                        f"Gagal memuat model Whisper '{name}': {exc}"
                     ) from exc
-    return _model
+                _models[name] = model
+    return model
 
 
 def _resolve_language(language: str | None) -> str | None:
@@ -156,6 +189,7 @@ def convert_to_wav(input_path: str | Path, output_path: str | Path) -> Path:
 def transcribe_audio(
     audio_path: str | Path,
     language: str | None = None,
+    model_name: str | None = None,
 ) -> dict[str, Any]:
     """Konversi audio ke WAV 16 kHz mono lalu transkripsikan dengan faster-whisper."""
     source = Path(audio_path)
@@ -170,7 +204,8 @@ def transcribe_audio(
 
     try:
         convert_to_wav(source, wav_path)
-        model = _get_model()
+        selected_model = (model_name or "").strip() or get_model_name()
+        model = _get_model(selected_model)
         requested_language = _resolve_language(language)
 
         with _transcribe_lock:
@@ -210,6 +245,7 @@ def transcribe_audio(
         return {
             "text": full_text,
             "segments": segments,
+            "model": selected_model,
             "language": getattr(info, "language", None),
             "language_probability": (
                 round(float(language_probability), 4)
