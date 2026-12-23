@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Zoom Notulensi",
+  "version": "1.0.0",
+  "description": "Rekam audio rapat Zoom dan susun notulensi otomatis melalui backend lokal.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "tabCapture",
+    "activeTab",
+    "storage",
+    "sidePanel",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://*.zoom.us/*",
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Buka Zoom Notulensi"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}

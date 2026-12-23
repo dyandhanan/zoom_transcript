@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zoom Notulensi</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f4f6fb;
+        --card: #ffffff;
+        --text: #111827;
+        --muted: #6b7280;
+        --border: #e5e7eb;
+        --primary: #2563eb;
+        --primary-hover: #1d4ed8;
+        --danger: #dc2626;
+        --danger-hover: #b91c1c;
+        --ok: #16a34a;
+        --warn: #d97706;
+        --warn-bg: #fffbeb;
+        --error-bg: #fef2f2;
+        --error-border: #fecaca;
+        --shadow: 0 1px 2px rgba(17, 24, 39, 0.06);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        min-width: 300px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial,
+          sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      .app {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px;
+      }
+
+      .app-header {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .app-header h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        margin: 2px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        width: fit-content;
+        max-width: 100%;
+        padding: 4px 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--card);
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .badge .dot {
+        flex: 0 0 auto;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #9ca3af;
+      }
+
+      .badge-online {
+        color: #166534;
+        border-color: #bbf7d0;
+        background: #f0fdf4;
+      }
+
+      .badge-online .dot {
+        background: var(--ok);
+      }
+
+      .badge-offline {
+        color: #991b1b;
+        border-color: var(--error-border);
+        background: var(--error-bg);
+      }
+
+      .badge-offline .dot {
+        background: var(--danger);
+      }
+
+      .badge-checking .dot {
+        background: var(--warn);
+      }
+
+      .badge-warning {
+        color: #92400e;
+        border-color: #fde68a;
+        background: var(--warn-bg);
+      }
+
+      .badge-warning .dot {
+        background: var(--warn);
+      }
+
+      #backend-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .card {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        box-shadow: var(--shadow);
+      }
+
+      .controls {
+        gap: 12px;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field label {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      select {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--text);
+        font: inherit;
+      }
+
+      select:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+      }
+
+      select:disabled {
+        background: #f9fafb;
+        color: var(--muted);
+        cursor: not-allowed;
+      }
+
+      .buttons {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 36px;
+        padding: 8px 12px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 0.15s ease, border-color 0.15s ease,
+          color 0.15s ease;
+      }
+
+      .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: var(--primary);
+        color: #fff;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--primary-hover);
+      }
+
+      .btn-danger {
+        background: var(--danger);
+        color: #fff;
+      }
+
+      .btn-danger:hover:not(:disabled) {
+        background: var(--danger-hover);
+      }
+
+      .btn-secondary {
+        border-color: var(--border);
+        background: #fff;
+        color: var(--text);
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        border-color: #cbd5e1;
+        background: #f8fafc;
+      }
+
+      .btn-block {
+        width: 100%;
+      }
+
+      .btn-small {
+        min-height: 30px;
+        padding: 5px 10px;
+        font-size: 12px;
+      }
+
+      .status-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-height: 20px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .status-dot {
+        flex: 0 0 auto;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #9ca3af;
+      }
+
+      .status-dot.recording {
+        background: var(--danger);
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+
+      .status-dot.starting,
+      .status-dot.stopping {
+        background: var(--warn);
+      }
+
+      .status-dot.error {
+        background: var(--danger);
+      }
+
+      #status-text {
+        flex: 1 1 auto;
+        color: var(--text);
+      }
+
+      .timer {
+        flex: 0 0 auto;
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: #f3f4f6;
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+
+      .banner {
+        margin: 0;
+        padding: 8px 10px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+
+      .banner-error {
+        border-color: var(--error-border);
+        background: var(--error-bg);
+        color: #991b1b;
+      }
+
+      .banner-warning {
+        border-color: #fde68a;
+        background: var(--warn-bg);
+        color: #92400e;
+      }
+
+      .hint {
+        margin: 0;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .section-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .section-header h2 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 700;
+      }
+
+      .muted {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .transcript {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 260px;
+        min-height: 72px;
+        overflow-y: auto;
+        padding-right: 2px;
+      }
+
+      .transcript-entry {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #f9fafb;
+      }
+
+      .transcript-meta {
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+      }
+
+      .transcript-text {
+        margin: 0;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+
+      .empty {
+        margin: 0;
+        padding: 12px 4px;
+        color: var(--muted);
+        font-size: 12px;
+        text-align: center;
+      }
+
+      .summary-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      #summarize-error {
+        margin: 0;
+      }
+
+      .summary {
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+        overflow-wrap: anywhere;
+      }
+
+      .summary h1 {
+        margin: 0 0 10px;
+        font-size: 17px;
+      }
+
+      .summary h2 {
+        margin: 14px 0 6px;
+        font-size: 14px;
+      }
+
+      .summary h3,
+      .summary h4 {
+        margin: 12px 0 4px;
+        font-size: 13px;
+      }
+
+      .summary p {
+        margin: 0 0 8px;
+      }
+
+      .summary ul,
+      .summary ol {
+        margin: 0 0 8px;
+        padding-left: 20px;
+      }
+
+      .summary li {
+        margin-bottom: 4px;
+      }
+
+      .summary .task-item {
+        list-style: none;
+        margin-left: -18px;
+      }
+
+      .task-box {
+        display: inline-block;
+        width: 16px;
+        color: var(--primary);
+        font-weight: 700;
+      }
+
+      .summary code {
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: #f3f4f6;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+      }
+
+      .summary hr {
+        margin: 10px 0;
+        border: 0;
+        border-top: 1px solid var(--border);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="app">
+      <header class="app-header">
+        <div>
+          <h1>Zoom Notulensi</h1>
+          <p class="subtitle">Rekam rapat Zoom, susun notulensi otomatis.</p>
+        </div>
+        <span
+          id="backend-badge"
+          class="badge badge-checking"
+          title="Memeriksa backend lokal"
+        >
+          <span class="dot"></span>
+          <span id="backend-text">Memeriksa backend...</span>
+        </span>
+      </header>
+
+      <section class="card controls" aria-label="Kontrol perekaman">
+        <div class="field">
+          <label for="language">Bahasa transkripsi</label>
+          <select id="language" name="language">
+            <option value="id">Bahasa Indonesia</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+
+        <div class="buttons">
+          <button id="start-button" class="btn btn-primary" type="button">
+            Start
+          </button>
+          <button
+            id="stop-button"
+            class="btn btn-danger"
+            type="button"
+            disabled
+          >
+            Stop
+          </button>
+        </div>
+
+        <div class="status-row" aria-live="polite">
+          <span id="status-dot" class="status-dot"></span>
+          <span id="status-text">Siap merekam</span>
+          <span id="timer" class="timer" hidden>00:00</span>
+        </div>
+
+        <p id="error-banner" class="banner banner-error" hidden></p>
+        <p id="chunk-warning" class="banner banner-warning" hidden></p>
+
+        <p class="hint">
+          Buka tab rapat Zoom di <strong>https://*.zoom.us</strong>, lalu klik
+          Start. Audio tab tetap terdengar selama perekaman.
+        </p>
+      </section>
+
+      <section class="card" aria-label="Transkrip langsung">
+        <div class="section-header">
+          <h2>Live Transcript</h2>
+          <span id="chunk-count" class="muted">0 chunk</span>
+        </div>
+        <div id="transcript" class="transcript"></div>
+      </section>
+
+      <section class="card" aria-label="Notulensi">
+        <div class="section-header">
+          <h2>Notulensi</h2>
+          <button
+            id="download-button"
+            class="btn btn-secondary btn-small"
+            type="button"
+            disabled
+          >
+            Download .md
+          </button>
+        </div>
+
+        <div class="summary-actions">
+          <button
+            id="summarize-button"
+            class="btn btn-primary btn-block"
+            type="button"
+            disabled
+          >
+            Generate Notulensi
+          </button>
+        </div>
+
+        <p id="summarize-error" class="banner banner-error" hidden></p>
+        <p id="summary-empty" class="empty">
+          Hasil notulensi akan tampil di sini setelah transkrip tersedia.
+        </p>
+        <article id="summary" class="summary" hidden></article>
+      </section>
+    </main>
+
+    <script type="module" src="/src/sidepanel.ts"></script>
+  </body>
+</html>
